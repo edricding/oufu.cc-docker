@@ -57,7 +57,8 @@ function notify(text) {
   clearTimeout(notify.timer);
   notify.timer = setTimeout(() => ($("#notice").hidden = true), 4000);
 }
-let saveTimer = null;
+const SAVE_INTERVAL_MS = 60_000;
+let lastSaveAt = -Infinity;
 let lastStored;
 try { lastStored = localStorage.getItem(key); } catch { blocked = true; }
 let saveStatusText="自动保存到本机", saveStatusKind="idle";
@@ -71,16 +72,23 @@ function setSaveStatus(text,kind="idle") {
  const el=$("#save-state");
  if(el){el.className="save-state "+kind;el.innerHTML=(kind==="saved"?'<i class="ti ti-circle-check" aria-hidden="true"></i> ':"")+esc(text)}
 }
-function scheduleSave(composing = false) {
-  clearTimeout(saveTimer);
-  setSaveStatus("自动保存中...", "saving");
-  if (!composing) saveTimer = setTimeout(() => save(), 800);
+function scheduleSave() {
+  setSaveStatus("有未保存修改，等待间隔满 60 秒后的输入框失焦", "saving");
 }
-function flushSave() { clearTimeout(saveTimer); return !dirty || save(); }
+function saveOnBlur() {
+  if (!dirty) return;
+  if (performance.now() - lastSaveAt < SAVE_INTERVAL_MS) {
+    scheduleSave();
+    return;
+  }
+  save();
+}
 // This synchronous local adapter is the future server persistence boundary.
 // Server version should serialize requests and use revision/ETag conflict checks.
 function save() {
-  clearTimeout(saveTimer);
+  if (!dirty) return true;
+  if (performance.now() - lastSaveAt < SAVE_INTERVAL_MS) return false;
+  setSaveStatus("自动保存中...", "saving");
   if (blocked) {
     setSaveStatus("自动保存已暂停，请保留当前页面");
     notify("本地资料冲突或读取异常，未覆盖。请保留当前页面并联系管理员。");
@@ -102,6 +110,7 @@ function save() {
       }),
     );
     lastStored = localStorage.getItem(key);
+    lastSaveAt = performance.now();
     dirty = false;
     setSaveStatus("已自动保存 "+stamp(), "saved");
     notify("✓ "+saveStatusText);
@@ -251,12 +260,6 @@ function render() {
   setSaveStatus(saveStatusText,saveStatusKind);
 }
 function go(id) {
-  if (
-    dirty &&
-    !save() &&
-    !confirm("本地保存未完成，仍切换页面？输入将保留在本次会话中。")
-  )
-    return;
   view = id;
   recordIndex = 0;
   query = "";
@@ -307,7 +310,6 @@ $("#shade").onclick = closeMenu;
 $("#logout").onclick = () => {
   if (
     dirty &&
-    !save() &&
     !confirm("保存未完成，确定退出并放弃本次未保存修改？")
   )
     return;
@@ -315,21 +317,14 @@ $("#logout").onclick = () => {
   location.href = "../index.html";
 };
 addEventListener("beforeunload", (e) => {
-  if (!flushSave()) {
+  if (dirty) {
     e.preventDefault();
     e.returnValue = "";
   }
 });
 $("#content").addEventListener("focusout", e => {
-  if (e.target.dataset.field) flushSave();
+  if (e.target.dataset.field) saveOnBlur();
 });
-$("#content").addEventListener("compositionend", e => {
-  if (e.target.dataset.field) scheduleSave();
-});
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") flushSave();
-});
-addEventListener("pagehide", flushSave);
 render();
 if (blocked) notify("本地存储读取失败，保存已暂停。当前修改仅暂存内存，请勿关闭页面。");
 
